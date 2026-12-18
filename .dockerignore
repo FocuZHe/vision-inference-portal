@@ -1,0 +1,9 @@
+**
+!serving/
+!serving/*.py
+!benchmark/
+!benchmark/*.py
+!requirements*.txt
+!artifacts/
+!artifacts/registry/
+!artifacts/registry/empty.json

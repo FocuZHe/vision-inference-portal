@@ -1,0 +1,33 @@
+{
+  "release_root": "/opt/vision/portal/release",
+  "data_root": "/opt/vision/portal",
+  "existing_service_root": "/opt/vision/inference",
+  "gpu_uuid": "GPU-REPLACE-WITH-ALLOCATED-UUID",
+  "environment": {
+    "gpu_name": "NVIDIA GeForce RTX 3090",
+    "driver_version": "REPLACE",
+    "image_digest": "sha256:REPLACE-WITH-64-HEX-CHARACTERS",
+    "onnxruntime_version": "1.26.0",
+    "cuda_version": "12.8",
+    "cudnn_version": "9.10.2.21",
+    "provider": "CUDAExecutionProvider",
+    "precision": "FP32",
+    "production_cpuset": "0-3",
+    "production_cpus": 4,
+    "provider_options": {"device_id": 0, "gpu_mem_limit": 3221225472, "arena_extend_strategy": "kSameAsRequested", "use_tf32": 0, "cudnn_conv_algo_search": "HEURISTIC"}
+  },
+  "production_affinity": {
+    "detection": {"cpuset": "0-3", "cpus": 4},
+    "quality": {"cpuset": "4-5", "cpus": 2}
+  },
+  "borrow_cpuset": "6-9",
+  "worker_project": "vision-portal",
+  "worker_container": "vision-portal-worker-1",
+  "gateway_internal": "http://127.0.0.1:18783",
+  "slots": [
+    {"name": "task4-v2-detection-a", "unit": "detection", "port": 18801},
+    {"name": "task4-v2-detection-b", "unit": "detection", "port": 18802},
+    {"name": "task4-v2-quality-a", "unit": "quality", "port": 18803},
+    {"name": "task4-v2-quality-b", "unit": "quality", "port": 18804}
+  ]
+}

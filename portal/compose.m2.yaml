@@ -1,0 +1,28 @@
+services:
+  postgres:
+    ports: ["127.0.0.1:${PORTAL_DB_LOCAL_PORT:-18432}:5432"]
+
+  api:
+    environment:
+      PORTAL_RELEASE_ENABLED: "1"
+      PORTAL_ROUTE_ENV: ${PORTAL_ROUTE_ENV:-production}
+      PORTAL_OPERATOR_USER: ${PORTAL_OPERATOR_USER:?required}
+      PORTAL_OPERATOR_PASSWORD: ${PORTAL_OPERATOR_PASSWORD:?required}
+
+  gateway:
+    image: ${PORTAL_GATEWAY_IMAGE:-vision-portal-api:local}
+    command: ["uvicorn", "portal.gateway:create_gateway", "--factory", "--host", "127.0.0.1", "--port", "18783", "--no-access-log"]
+    network_mode: host
+    environment:
+      PORTAL_DATABASE_URL: ${PORTAL_GATEWAY_DATABASE_URL:?required}
+      PORTAL_ROUTE_ENV: ${PORTAL_ROUTE_ENV:-production}
+      PORTAL_UPSTREAM_ENDPOINTS: ${PORTAL_UPSTREAM_ENDPOINTS:?required}
+      TASK4_GATEWAY_TOKEN: ${TASK4_GATEWAY_TOKEN:?required}
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    cpus: 0.45
+    mem_limit: 512m
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "2" }
+    restart: unless-stopped

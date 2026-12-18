@@ -1,0 +1,28 @@
+FROM python:3.11-slim-bookworm
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    OPENBLAS_NUM_THREADS=1 \
+    OMP_NUM_THREADS=1 \
+    NVIDIA_DRIVER_CAPABILITIES=compute,utility \
+    TASK4_ORT_PROVIDER=CUDAExecutionProvider
+
+WORKDIR /app
+
+COPY requirements-task4-gpu.txt .
+RUN --mount=type=cache,target=/root/.cache/pip \
+    python -m pip install --timeout 60 --retries 6 --upgrade 'pip>=25.2,<27' \
+    && python -m pip install --timeout 60 --retries 6 --resume-retries 6 --only-binary=:all: -r requirements-task4-gpu.txt \
+    && python -m pip check \
+    && printf '%s\n' /usr/local/lib/python3.11/site-packages/nvidia/*/lib > /etc/ld.so.conf.d/task4-cuda.conf \
+    && ldconfig \
+    && python -c "import cv2, onnxruntime as ort; assert 'CUDAExecutionProvider' in ort.get_available_providers()"
+
+COPY serving ./serving
+COPY benchmark ./benchmark
+COPY artifacts/registry/empty.json ./artifacts/registry/
+RUN useradd --create-home --uid 10001 --shell /usr/sbin/nologin appuser && mkdir /events && chown appuser /events
+USER appuser
+
+EXPOSE 8080
+CMD ["uvicorn", "serving.app:app", "--host", "0.0.0.0", "--port", "8080"]

@@ -1,0 +1,166 @@
+name: vision-portal
+
+x-portal-env: &portal-env
+  PORTAL_DATABASE_URL: postgresql://portal:${PORTAL_DB_PASSWORD:?required}@postgres:5432/portal
+  VISION_IMAGE_SIZE: "${VISION_IMAGE_SIZE:-640}"
+  PORTAL_DATA_DIR: /data
+  PORTAL_BASIC_USER: ${PORTAL_BASIC_USER:-viewer}
+  PORTAL_BASIC_PASSWORD: ${PORTAL_BASIC_PASSWORD:?required}
+  PORTAL_PUBLIC_ORIGIN: ${PORTAL_PUBLIC_ORIGIN:-}
+  PORTAL_LIVE_ENABLED: "1"
+
+x-work-volume: &work-volume
+  type: volume
+  source: transient-work
+  target: /data
+
+x-logging: &bounded-logging
+  driver: json-file
+  options: { max-size: "10m", max-file: "2" }
+
+volumes:
+  database:
+  events:
+  bridge:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=1m,uid=10001,gid=10001,mode=0700"
+  transient-work:
+    driver: local
+    driver_opts:
+      type: tmpfs
+      device: tmpfs
+      o: "size=512m,uid=10001,gid=10001,mode=0700"
+
+x-models: &models ../artifacts:/app/artifacts:ro
+
+services:
+  inference:
+    build: { context: .., dockerfile: docker/Dockerfile }
+    ports: ["127.0.0.1:${VISION_HTTP_PORT:-8080}:8080"]
+    environment:
+      VISION_IMAGE_SIZE: "${VISION_IMAGE_SIZE:-640}"
+      TASK4_REQUEST_EVENTS: "1"
+      VISION_EVENT_DIRECTORY: /events
+    volumes: [*models, "events:/events"]
+    logging: *bounded-logging
+    restart: unless-stopped
+
+  visual:
+    build: { context: .., dockerfile: portal/Dockerfile, target: visual }
+    command: ["uvicorn", "portal.visual_source:create_app", "--factory", "--uds", "/visual/bridge.sock"]
+    environment:
+      PORTAL_PLATFORM_INDEXES: /platform-index
+      PORTAL_PLATFORM_ORIGIN: ${PORTAL_PLATFORM_ORIGIN:-http://127.0.0.1:1}
+      PORTAL_VIDEO_SOURCES: ${PORTAL_VIDEO_SOURCES:-}
+      PORTAL_QUALITY_URL: ${PORTAL_QUALITY_URL:-}
+      PORTAL_PREVIEW_URL: http://inference:8080/infer/frame
+      VISION_PREVIEW_REGISTRY: /app/artifacts/registry/models.json
+      PORTAL_VIDEO_INFERENCE_URL: http://inference:8080
+    volumes: [*models, "bridge:/visual"]
+    depends_on: [inference]
+    logging: *bounded-logging
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: portal
+      POSTGRES_PASSWORD: ${PORTAL_DB_PASSWORD:?required}
+      POSTGRES_DB: portal
+    command: ["postgres", "-c", "max_wal_size=256MB", "-c", "shared_buffers=256MB", "-c", "max_connections=30"]
+    volumes:
+      - database:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10m
+    cpus: 1
+    mem_limit: 12g
+    logging: *bounded-logging
+    restart: unless-stopped
+
+  migrate:
+    image: vision-portal-api:local
+    build: { context: .., dockerfile: portal/Dockerfile, target: api }
+    command: ["python", "-m", "alembic", "-c", "portal/alembic.ini", "upgrade", "head"]
+    environment: *portal-env
+    depends_on:
+      postgres: { condition: service_healthy }
+    cpus: 0.5
+    mem_limit: 256m
+
+  register:
+    image: vision-portal-api:local
+    command: ["python", "-m", "portal.cli", "register-models", "/app"]
+    environment: *portal-env
+    volumes: [*models]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+
+  api:
+    image: vision-portal-api:local
+    environment:
+      <<: *portal-env
+      PORTAL_VISUAL_SOCKET: /visual/bridge.sock
+    volumes: [*work-volume, *models, "bridge:/visual:ro"]
+    depends_on:
+      register: { condition: service_completed_successfully }
+      visual: { condition: service_started }
+    cpus: 0.55
+    mem_limit: 768m
+    logging: *bounded-logging
+    restart: unless-stopped
+
+  worker:
+    build: { context: .., dockerfile: portal/Dockerfile, target: worker }
+    environment: *portal-env
+    volumes: [*work-volume, *models]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    cpus: ${PORTAL_WORKER_CPUS:-1}
+    mem_limit: 12g
+    logging: *bounded-logging
+    stop_grace_period: 3m
+    restart: unless-stopped
+
+  collector: &collector
+    image: vision-portal-api:local
+    environment: *portal-env
+    command: ["python", "-m", "portal.cli", "collect", "production", "/logs/production.jsonl", "--follow"]
+    volumes: ["events:/logs:ro"]
+    depends_on:
+      inference: { condition: service_started }
+      migrate: { condition: service_completed_successfully }
+    mem_limit: 384m
+    logging: *bounded-logging
+    restart: unless-stopped
+
+  preview-collector:
+    <<: *collector
+    command: ["python", "-m", "portal.cli", "collect", "preview", "/logs/preview.jsonl", "--follow"]
+
+  maintenance:
+    image: vision-portal-api:local
+    command: ["python", "-m", "portal.maintenance"]
+    environment: *portal-env
+    volumes: [*work-volume, *models]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    cpus: 0.2
+    mem_limit: 256m
+    logging: *bounded-logging
+    restart: unless-stopped
+
+  web:
+    build: { context: .., dockerfile: portal/Dockerfile, target: web }
+    ports: ["127.0.0.1:${PORTAL_HTTP_PORT:-18782}:8080"]
+    depends_on: [api]
+    cpus: 0.25
+    mem_limit: 192m
+    logging: *bounded-logging
+    restart: unless-stopped

@@ -1,0 +1,10 @@
+fastapi>=0.115,<1
+pydantic>=2.7,<3
+uvicorn>=0.30,<1
+onnxruntime>=1.18,<2
+opencv-python-headless>=4.9,<6
+numpy>=1.26,<3
+orjson>=3.10
+pybase64>=1.4,<2
+prometheus-client>=0.20
+psutil>=6

@@ -1,0 +1,4 @@
+-r requirements.txt
+-r portal/requirements-worker.txt
+pytest>=8
+onnx>=1.16
